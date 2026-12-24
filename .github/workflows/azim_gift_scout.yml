@@ -1,0 +1,75 @@
+name: azim gift scout
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = تست اتصال ، run = اجرای عادی"
+        type: choice
+        default: test
+        options: [test, run]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: azim-gift-scout
+  cancel-in-progress: false
+
+jobs:
+  scout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      CHAT_ID: ${{ secrets.CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: get code
+        uses: actions/checkout@v4
+        with:
+          repository: 63hektor-droid/azim_gift_code
+          token: ${{ secrets.CODE_TOKEN }}
+          path: code
+          persist-credentials: false
+
+      - name: prepare
+        run: cp code/azim_themes.json .
+
+      - name: test
+        if: inputs.mode == 'test'
+        run: python3 -B code/azim_gift_scout.py test 2>azim_err.txt || { tail -n 1 azim_err.txt; exit 1; }
+
+      - name: restore state
+        if: inputs.mode != 'test'
+        uses: actions/cache/restore@v4
+        with:
+          path: azim_state.json
+          key: azim-state-${{ github.run_id }}
+          restore-keys: azim-state-
+
+      - name: run
+        if: inputs.mode != 'test'
+        # گزارش‌ها عمومی‌اند؛ از خطا فقط سطر آخر چاپ می‌شود تا کد دیده نشود
+        run: python3 -B code/azim_gift_scout.py 2>azim_err.txt || { tail -n 1 azim_err.txt; exit 1; }
+
+      - name: save state
+        if: inputs.mode != 'test'
+        uses: actions/cache/save@v4
+        with:
+          path: azim_state.json
+          key: azim-state-${{ github.run_id }}
+
+      # گیت‌هاب زمان‌بندی مخزن بی‌فعالیت را بعد از ۶۰ روز خاموش می‌کند
+      - name: keep schedule alive
+        if: inputs.mode != 'test'
+        run: |
+          if [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt 2592000 ]; then
+            git config user.name azim-bot
+            git config user.email azim-bot@users.noreply.github.com
+            git commit --allow-empty -m "keepalive"
+            git push
+          fi
